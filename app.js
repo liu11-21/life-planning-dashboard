@@ -226,7 +226,6 @@ let editorDraft = null;
 let activeView = "";
 let editorReturnFocus = null;
 let pendingCalculation = null;
-const valueAnimations = new WeakMap();
 
 function iconMarkup(name) {
   return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"></use></svg>`;
@@ -240,17 +239,6 @@ function updateDisplayValue(id, value) {
   const element = document.getElementById(id);
   if (element.textContent === String(value)) return;
   element.textContent = value;
-  element.classList.add("motion-value");
-  valueAnimations.get(element)?.cancel();
-  if (prefersReducedMotion() || !element.animate || !element.getClientRects().length) return;
-  const animation = element.animate([
-    { opacity: 0.55, transform: "translateY(3px)" },
-    { opacity: 1, transform: "translateY(0)" }
-  ], { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
-  valueAnimations.set(element, animation);
-  animation.onfinish = () => {
-    if (valueAnimations.get(element) === animation) valueAnimations.delete(element);
-  };
 }
 
 function updateNavigationIndicator(scrollActive = false) {
@@ -258,10 +246,6 @@ function updateNavigationIndicator(scrollActive = false) {
   const tabs = document.querySelector(".workflow-tabs");
   const selected = tabs.querySelector('.workflow-tab[aria-pressed="true"]');
   if (!selected) return;
-  tabs.style.setProperty("--tab-x", `${selected.offsetLeft}px`);
-  tabs.style.setProperty("--tab-width", `${selected.offsetWidth}px`);
-  tabs.style.setProperty("--tab-height", `${selected.offsetHeight}px`);
-  if (!tabs.classList.contains("is-ready")) requestAnimationFrame(() => tabs.classList.add("is-ready"));
   if (scrollActive) {
     const left = selected.offsetLeft;
     const right = left + selected.offsetWidth;
@@ -2661,9 +2645,6 @@ function bindEvents() {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   });
   document.fonts?.ready.then(() => updateNavigationIndicator());
-  window.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener("change", (event) => {
-    if (event.matches) document.querySelectorAll(".motion-value").forEach((element) => valueAnimations.get(element)?.cancel());
-  });
   document.querySelectorAll("[data-view-target]").forEach((button) => {
     button.addEventListener("click", () => {
       if (button.dataset.viewTarget === activeView) return;

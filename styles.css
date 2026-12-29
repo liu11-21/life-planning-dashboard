@@ -174,7 +174,6 @@ h2 {
 
 .workflow-nav {
   background: rgba(245, 245, 247, 0.94);
-  backdrop-filter: blur(16px);
   margin: 0 auto 20px;
   max-width: 1480px;
   padding: 10px 0;
@@ -1370,7 +1369,7 @@ td select {
 .file-actions button, .file-menu-trigger { min-height: 38px; font-size: 12px; }
 .file-menu-trigger { color: var(--ink); }
 .save-status { font-size: 11px; }
-.workflow-tab { font-size: 13px; font-weight: 600; min-height: 40px; transition: background 160ms ease, color 160ms ease; }
+.workflow-tab { font-size: 13px; font-weight: 600; min-height: 40px; }
 .view-help { font-size: 12px; margin-top: 10px; }
 .workspace { gap: 18px; }
 .section-head { margin-bottom: 22px; }
@@ -1408,7 +1407,7 @@ input[type="range"] { accent-color: var(--green); background: transparent; borde
 .ratio-item strong { font-size: 23px; font-weight: 500; }
 .ratio-item[data-state="good"] strong { color: #247562; }
 .age-table { gap: 10px; }
-.age-item { background: #fafbfc; border-left-width: 2px; color: var(--ink); cursor: pointer; font-weight: 400; text-align: left; transition: background 160ms ease; }
+.age-item { background: #fafbfc; border-left-width: 2px; color: var(--ink); cursor: pointer; font-weight: 400; text-align: left; }
 .age-item:hover { background: #eef2fa; }
 .age-item[aria-pressed="true"] { background: #eef2fc; border-color: #849feb; }
 .age-item strong { font-weight: 600; }
@@ -1489,7 +1488,7 @@ input[type="range"] { accent-color: var(--green); background: transparent; borde
   .ratio-monitor-head span { font-size: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+  *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; }
 }
 
 .ratios-panel { margin-top: 0; }
@@ -1511,22 +1510,18 @@ input[type="range"] { accent-color: var(--green); background: transparent; borde
 /* Rounded controls, shared outline icons, and short feedback animations. */
 .icon-sprite { height: 0; overflow: hidden; pointer-events: none; position: absolute; width: 0; }
 .ui-icon { color: inherit; display: inline-block; fill: none; flex: 0 0 auto; height: 18px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; vertical-align: middle; width: 18px; }
-button { align-items: center; border-radius: 999px; display: inline-flex; gap: 7px; justify-content: center; transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease; }
-button:active:not(:disabled) { transform: scale(0.97); }
-.file-menu-trigger { border-radius: 999px; gap: 7px; transition: background 180ms ease, box-shadow 180ms ease; }
+button { align-items: center; border-radius: 999px; display: inline-flex; gap: 7px; justify-content: center; }
+.file-menu-trigger { border-radius: 999px; gap: 7px; }
 .file-menu-trigger::after { content: none; }
 .file-menu-trigger .ui-icon { height: 15px; width: 15px; }
 .file-menu-content { padding: 10px; }
 .file-menu-content button { border-radius: 12px; justify-content: start; min-height: 40px; }
 .file-menu-content .danger-action { margin-top: 6px; }
-.disclosure-icon { transition: transform 220ms ease; }
+.disclosure-icon { }
 .file-menu[open] .disclosure-icon { transform: rotate(180deg); }
 .workflow-tabs { isolation: isolate; position: relative; }
 .workflow-tab { position: relative; z-index: 1; }
-.workflow-tab .ui-icon { height: 18px; transition: transform 180ms ease; width: 18px; }
-.workflow-active-track { background: #23262e; border-radius: 999px; box-shadow: 0 4px 10px #161b2418; height: var(--tab-height, 40px); left: 0; opacity: 0; pointer-events: none; position: absolute; top: 5px; transform: translateX(var(--tab-x, 5px)); width: var(--tab-width, 0px); z-index: 0; }
-.workflow-tabs.is-ready .workflow-active-track { opacity: 1; transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), width 300ms cubic-bezier(0.22, 1, 0.36, 1), height 180ms ease; }
-.workflow-tabs.is-ready .workflow-tab[aria-pressed="true"] { background: transparent; border-color: transparent; box-shadow: none; }
+.workflow-tab .ui-icon { height: 18px; width: 18px; }
 .workflow-tab[aria-pressed="true"] .ui-icon { stroke-width: 2; }
 .workflow-tab:active { transform: none; }
 .section-head h2, .chart-head h2, .protection-item h3 { align-items: center; display: flex; gap: 10px; }
@@ -1540,8 +1535,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .mission-brand, .instrument-grid > div > span { align-items: center; display: flex; gap: 8px; }
 .mission-brand .ui-icon { color: #a1bdf5; height: 22px; width: 22px; }
 .instrument-grid > div > span .ui-icon { color: #8799b6; height: 15px; width: 15px; }
-.metric, .protection-item, .age-item { transition: border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease, background 200ms ease; }
-input, select, textarea { border-radius: 14px; transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease; }
+.metric, .protection-item, .age-item { }
+input, select, textarea { border-radius: 14px; }
 input[type="range"] { border-radius: 999px; }
 .advanced-settings { border-radius: 20px; }
 .advanced-settings summary, .cashflow-details summary { border-radius: 12px; }
@@ -1551,31 +1546,6 @@ input[type="range"] { border-radius: 999px; }
 .resource-detail, .policy-detail-menu { border-left-width: 2px; border-radius: 18px; }
 .age-item { border-left-width: 1px; border-radius: 18px; display: block; }
 .modal-close { border-radius: 50%; }
-@media (hover: hover) and (pointer: fine) {
-  button:not(:disabled):not(.workflow-tab):not(.age-item):hover { box-shadow: 0 5px 12px #263b6012; transform: translateY(-1px); }
-  button:not(:disabled):not(.workflow-tab):not(.age-item):active { transform: translateY(0) scale(0.97); }
-  .workflow-tab:hover .ui-icon { transform: scale(1.08); }
-  .metric:hover, .protection-item:hover, .age-item:hover { border-color: #cfd8e8; box-shadow: 0 10px 26px #2b426410; transform: translateY(-3px); }
-}
-@media (prefers-reduced-motion: no-preference) {
-  [data-view-section] { animation: view-arrive 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
-  .summary-row[data-view-section] { animation-delay: 45ms; }
-  .chart-grid[data-view-section] { animation-delay: 85ms; }
-  .ratios-panel[data-view-section] { animation-delay: 120ms; }
-  .gap-table-panel[data-view-section] { animation-delay: 155ms; }
-  .wealth-sparkline #trajectoryLine { animation: trajectory-draw 1000ms cubic-bezier(0.22, 1, 0.36, 1) 100ms backwards; stroke-dasharray: 1; }
-  .wealth-sparkline #trajectoryArea { animation: surface-fade 750ms ease 180ms backwards; }
-  .live-indicator::before { animation: live-glow 1800ms ease-in-out 2; }
-  .edit-modal:not([hidden]) .edit-modal-backdrop { animation: surface-fade 200ms ease; }
-  .edit-modal:not([hidden]) .edit-modal-dialog { animation: dialog-arrive 260ms cubic-bezier(0.22, 1, 0.36, 1); }
-  .file-menu[open] .file-menu-content, .cashflow-details[open] .cashflow-grid, .advanced-settings[open] .form-group { animation: view-arrive 200ms ease-out; }
-  .save-status.success { animation: surface-fade 260ms ease; }
-}
-@keyframes view-arrive { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-@keyframes surface-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes trajectory-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-@keyframes live-glow { 0%, 100% { box-shadow: 0 0 0 0 #91b1fc22; } 50% { box-shadow: 0 0 0 5px #91b1fc00; } }
-@keyframes dialog-arrive { from { opacity: 0; transform: translate(-50%, 10px) scale(0.98); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
 @media (max-width: 760px) {
   .workflow-tab { flex: 1 0 60px; flex-direction: column; font-size: 10.5px; gap: 5px; min-height: 54px; padding: 8px 5px; }
   .workflow-tab .ui-icon { height: 18px; width: 18px; }
@@ -1589,22 +1559,16 @@ input[type="range"] { border-radius: 999px; }
   .file-menu-content { right: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; transition: none !important; }
+  *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; }
 }
 
 /* Light glass stays limited to smaller surfaces so scrolling remains inexpensive. */
 :root { --workflow-height: 104px; }
-body { background: radial-gradient(ellipse at 5% 8%, #dfe8f780, transparent 35%), radial-gradient(ellipse at 95% 35%, #e5e9f580, transparent 42%), var(--bg); }
 .app-shell { padding-inline: max(env(safe-area-inset-left), clamp(12px, 2.8vw, 40px)); padding-bottom: max(32px, env(safe-area-inset-bottom)); }
 .workspace { overflow: visible; min-width: 0; }
 .workflow-nav { background: #f3f5f8; padding-top: max(10px, env(safe-area-inset-top)); }
 .metric, .age-snapshot, .file-menu-panel { background: #fafbfd; }
 .age-snapshot { border: 1px solid #e1e7f0; border-radius: 22px; padding: 22px; }
-@supports ((backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px))) {
-  .workflow-nav { background: #f4f6faac; -webkit-backdrop-filter: blur(20px) saturate(140%); backdrop-filter: blur(20px) saturate(140%); }
-  .metric, .age-snapshot, .file-menu-panel { background: #ffffffb8; -webkit-backdrop-filter: blur(16px) saturate(125%); backdrop-filter: blur(16px) saturate(125%); box-shadow: inset 0 1px 0 #ffffffd9, 0 8px 28px #23334b06; }
-  .edit-modal-header { background: #ffffffe8; -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
-}
 @media (prefers-reduced-transparency: reduce) {
   .workflow-nav, .metric, .age-snapshot, .file-menu-panel, .edit-modal-header { background: #fafbfd; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
