@@ -35,6 +35,60 @@ function approx(actual, expected, tolerance = 0.001) {
 const policy = { name: '保障', premium: 120000, startAge: 24, endAge: 100, category: 'death', coverage: 0 };
 const debt = { name: '信貸', value: 120000, interestRate: 0, monthlyPayment: 10000, startDate: '2026-01-01' };
 
+test('退休當年停主副業、稅後退休金不再課稅，未啟用則不計', () => {
+  const inputs = { annualIncome: 900000, sideIncome: 100000, monthlyPension: 60000 };
+  const rows = model({inputs: {...inputs, retirementAge:25}}).rows();
+  approx(rows[0].income, 1000000);
+  approx(rows[1].income, 720000);
+  approx(rows[1].incomeTax, 0);
+  approx(rows[1].liquidAssets - rows[0].liquidAssets, 720000);
+  approx(model({inputs}).rows()[1].income, 1000000);
+});
+test('自訂階段優先，結束後恢復退休金', () => {
+  const rows = model({inputs:{retirementAge:24,monthlyPension:20000},
+    financeStages:[{name:'短期工作',startDate:'2026-01-01',endDate:'2026-12-31',annualIncome:360000}]}).rows();
+  approx(rows[0].income,360000);
+  approx(rows[0].pension,0);
+  approx(rows[1].income,240000);
+});
+test('平準與階梯保費在末繳年齡之後停扣，保障仍有效', () => {
+  for (const premiumMode of ['level','stepped']) {
+    const rows = model({policies:[{...policy,premiumMode,payUntil:25,coverage:500000,
+      premiumSchedule:[{startAge:24,endAge:100,annualPremium:120000}]}]}).rows();
+    approx(rows[1].premium,120000);
+    approx(rows[2].premium,0);
+    approx(rows[2].coverage.death,500000);
+  }
+});
+test('附約只在主附約交集有效，孤立附約不計費', () => {
+  const rider = {...policy,contractType:'rider',parentId:'main',premium:2000};
+  const rows = model({policies:[{...policy,id:'main',startAge:25,endAge:25},rider,{...rider,parentId:'missing'}]}).rows();
+  approx(rows[0].premium,0);
+  approx(rows[1].premium,122000);
+  approx(rows[2].activeCount,0);
+});
+test('期初市值不扣現金，新投入扣一次，到期轉回', () => {
+  const rows = model({investments:[{openingValue:90000,lumpSum:10000,startDate:'2025-01-01',
+    endDate:'2027-01-01',returnRate:10}]}).rows();
+  approx(rows[0].investmentContribution,10000);
+  approx(rows[0].investmentLiquidation,110000);
+  approx(rows[1].liquidAssets,1100000);
+});
+test('年初再平衡排除年中才開始的項目，未分配部分回現金', () => {
+  const rows = model({investments:[{openingValue:100000,rebalanceSchedule:[{age:24,targetWeight:0.6}]},
+    {startDate:'2026-06-01',rebalanceSchedule:[{age:24,targetWeight:0.4}]}]}).rows();
+  approx(rows[0].investmentAssets,60000);
+  approx(rows[0].liquidAssets,1040000);
+  approx(rows[0].assets,1100000);
+});
+test('逐年 CSV 包含期初至百歲、可核對期末現金，無個人文字', () => {
+  const csv = model({inputs:{retirementAge:24,monthlyPension:1000}}).run('annualCsv(projectPlan())');
+  const lines = csv.split('\r\n');
+  assert.equal(lines.length,78);
+  assert.equal(lines[1].split(',')[14],'1012000');
+  assert.match(lines.at(-1),/^100,/);
+});
+
 test('財務比率使用正確資產與負債，還本後的淨資產不重複扣本金', () => {
   const row = model({ inputs: { annualIncome: 600000, monthlyLivingExpense: 10000 }, debtItems: [debt] }).rows()[0];
   approx(row.debtValue, 0);

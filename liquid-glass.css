@@ -233,3 +233,43 @@ button:focus-visible, .file-menu-trigger:focus-visible { outline: 2px solid #bdd
 
 .recommendation-row button, .add-benefit-btn { background: linear-gradient(145deg, #a9cceb1a, #6d9ecb08), #1c2a3c; border-color: #abccec4d; color: #dceaff; box-shadow: inset 0 1px 0 #d8edff66, 0 5px 14px #0005; }
 .status-pill { border-color: #b2c8e447; }
+
+.app-shell { padding-top: 16px; }
+.app-shell .topbar { padding: 14px 20px; margin-bottom: 12px; gap: 12px; }
+.topbar h1 { font-size: clamp(21px, 2vw, 28px); }
+.app-shell .mission-panel { padding: 22px 26px; gap: 18px; }
+.mission-panel .mission-kicker { margin-bottom: 12px; }
+.mission-panel h2 { font-size: 16px; margin-bottom: 6px; color: #c3d2e7; }
+.app-shell :is(.topbar,.mission-panel,.metric,.chart-panel,.panel-section,.planning-panel,.policy-panel,.gap-table-panel)::after { padding: 1px; }
+.app-shell :is(.topbar,.mission-panel,.metric,.chart-panel,.panel-section,.planning-panel,.policy-panel,.gap-table-panel) {
+  border-radius: 17px; box-shadow: 0 4px 16px #0002;
+}
+.review-strip:not([hidden]) {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 16px 20px; background: #141f30; border: 1px solid #30445e; border-radius: 16px;
+}
+.review-strip strong { font-size: 15px; color: #d6e6ff; }
+.review-strip p, #retirementStatus { margin: 5px 0 0; font-size: 14px; color: #bdcce0; line-height: 1.6; }
+.review-strip button { flex-shrink: 0; min-height: 44px; }
+.year-jump { display: flex; gap: 5px; }
+.year-jump button { min-width: 44px; padding-inline: 12px; }
+#lineChart { cursor: crosshair; }
+:is(button, input, select, textarea, summary):focus-visible { outline: 3px solid #96caff; outline-offset: 3px; }
+input[aria-invalid=true] { border-color: var(--red); }
+.cashflow-details { scroll-margin-top: 100px; }
+.site-disclaimer.site-disclaimer[role=note] { background: var(--surface); color: #c2cfe0; border-color: var(--line); }
+.site-disclaimer[role=note] strong { color: var(--ink); }
+@media (max-width: 650px) {
+  .app-shell .topbar, .app-shell .mission-panel { padding: 14px; }
+  .topbar .eyebrow, .mission-panel .mission-kicker { display: none; }
+  .topbar .status-strip { margin-top: 0; }
+  .mission-panel .wealth-sparkline { height: 58px; }
+  .review-strip:not([hidden]) { flex-direction: column; align-items: stretch; padding: 15px; gap: 10px; }
+  .chart-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .chart-tools button { padding-inline: 7px; font-size: 13px; }
+  .year-jump { grid-column: 1 / -1; }
+  .year-jump button { flex: 1; }
+  .workflow-tabs .workflow-tab { font-size: 12px; min-width: 0; flex: 1 1 20%; padding-inline: 1px; }
+  .workflow-tab .ui-icon { flex-shrink: 0; }
+  input, select, textarea { font-size: 16px; }
+}
