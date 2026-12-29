@@ -55,6 +55,7 @@ const VEHICLE_ROAD_FEE = [
 ];
 
 const INPUT_IDS = [
+  "retirementAge", "monthlyPension",
   "currentAge",
   "annualIncome",
   "sideIncome",
@@ -225,7 +226,6 @@ let editorDraft = null;
 let activeView = "";
 let editorReturnFocus = null;
 let pendingCalculation = null;
-const valueAnimations = new WeakMap();
 
 function iconMarkup(name) {
   return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"></use></svg>`;
@@ -239,17 +239,6 @@ function updateDisplayValue(id, value) {
   const element = document.getElementById(id);
   if (element.textContent === String(value)) return;
   element.textContent = value;
-  element.classList.add("motion-value");
-  valueAnimations.get(element)?.cancel();
-  if (prefersReducedMotion() || !element.animate || !element.getClientRects().length) return;
-  const animation = element.animate([
-    { opacity: 0.55, transform: "translateY(3px)" },
-    { opacity: 1, transform: "translateY(0)" }
-  ], { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
-  valueAnimations.set(element, animation);
-  animation.onfinish = () => {
-    if (valueAnimations.get(element) === animation) valueAnimations.delete(element);
-  };
 }
 
 function updateNavigationIndicator(scrollActive = false) {
@@ -257,10 +246,6 @@ function updateNavigationIndicator(scrollActive = false) {
   const tabs = document.querySelector(".workflow-tabs");
   const selected = tabs.querySelector('.workflow-tab[aria-pressed="true"]');
   if (!selected) return;
-  tabs.style.setProperty("--tab-x", `${selected.offsetLeft}px`);
-  tabs.style.setProperty("--tab-width", `${selected.offsetWidth}px`);
-  tabs.style.setProperty("--tab-height", `${selected.offsetHeight}px`);
-  if (!tabs.classList.contains("is-ready")) requestAnimationFrame(() => tabs.classList.add("is-ready"));
   if (scrollActive) {
     const left = selected.offsetLeft;
     const right = left + selected.offsetWidth;
@@ -325,6 +310,7 @@ function normalizePolicies(list) {
   return list.map((source) => {
     const policy = { ...source, id: source.id || makeId("policy") };
     policy.premium = Math.max(0, Number(source.premium) || 0);
+    policy.payUntil = clamp(Math.floor(Number(source.payUntil) || 0), 0, 100);
     policy.startAge = Number.isFinite(Number(source.startAge)) ? Number(source.startAge) : readInputs().currentAge;
     policy.endAge = Number.isFinite(Number(source.endAge)) ? Number(source.endAge) : 100;
     policy.contractType = source.contractType === "rider" ? "rider" : "main";
@@ -388,6 +374,8 @@ function readInputs() {
     values[id] = numberValue(id);
   });
   values.currentAge = Math.round(Math.max(18, Math.min(80, values.currentAge)));
+  const retirement = Number(document.getElementById("retirementAge").value);
+  values.retirementAge = Number.isInteger(retirement) && retirement >= 18 && retirement <= 100 ? retirement : 0;
   DATE_IDS.forEach((id) => {
     values[id] = document.getElementById(id).value;
   });
@@ -547,6 +535,7 @@ function normalizeInvestments(list) {
     id: item.id || makeId("investment"),
     name: item.name || "未命名投資",
     lumpSum: Number(item.lumpSum) || 0,
+    openingValue: Math.max(0, Number(item.openingValue) || 0),
     recurringAmount: Number(item.recurringAmount) || 0,
     cycle: ["monthly", "quarterly", "yearly"].includes(item.cycle) ? item.cycle : "monthly",
     returnRate: Number(item.returnRate) || 0,
@@ -818,16 +807,19 @@ function financialAtAge(age, input) {
     };
   }
 
-  const incomeActive = isDateActive(date, input.incomeStartDate, input.incomeEndDate);
+  const retired = input.retirementAge > 0 && age >= input.retirementAge;
+  const pension = retired ? Math.max(0, input.monthlyPension || 0) * 12 : 0;
+  const incomeActive = !retired && isDateActive(date, input.incomeStartDate, input.incomeEndDate);
   const mainIncome = incomeActive
     ? Math.max(0, applyAnnualChange(input.annualIncome, input.incomeGrowth, baseYear, input.incomeGrowthMode))
     : 0;
   const sideIncome = incomeActive
     ? Math.max(0, applyAnnualChange(input.sideIncome, input.sideIncomeGrowth, baseYear, input.sideIncomeGrowthMode))
     : 0;
-  const income = mainIncome + sideIncome;
+  const income = mainIncome + sideIncome + pension;
   const expenses = annualExpenseAtDate(date, input, mainIncome, sideIncome, input.incomeType);
   return {
+    pension,
     date,
     income,
     mainIncome,
@@ -840,7 +832,7 @@ function financialAtAge(age, input) {
     consumptionExpense: expenses.livingExpense + expenses.fixedExpense + expenses.resourceExpense + expenses.assetTax,
     debtRepayment: expenses.debtRepayment,
     stageId: null,
-    stageName: "目前基準"
+    stageName: retired ? "退休" : "目前基準"
   };
 }
 
@@ -917,11 +909,25 @@ function renderComputedExpense() {
   document.getElementById("computedAnnualTax").textContent = formatMoney(financial.tax);
 }
 
+function policyPeriod(policy) {
+  if (policy.contractType !== "rider") return policy;
+  const parent = policies.find(p => p.contractType === "main" && p.id === policy.parentId);
+  return parent ? {
+    startAge: Math.max(parent.startAge, policy.startAge),
+    endAge: Math.min(parent.endAge, policy.endAge)
+  } : { startAge: 101, endAge: -1 };
+}
+
 function activePoliciesAt(age) {
-  return policies.filter((policy) => age >= policy.startAge && age <= policy.endAge);
+  return policies.filter(policy => {
+    const period = policyPeriod(policy);
+    return age >= period.startAge && age <= period.endAge;
+  });
 }
 
 function premiumAtAge(policy, age) {
+  const periodBounds = policyPeriod(policy);
+  if (age < periodBounds.startAge || age > periodBounds.endAge || (policy.payUntil && age > policy.payUntil)) return 0;
   if (policy.premiumMode !== "stepped") return policy.premium;
   const period = policy.premiumSchedule.filter(
     (item) => age >= item.startAge && age <= item.endAge
@@ -1071,7 +1077,9 @@ function recurringInvestmentAmountAtAge(item, age) {
 function projectPlan() {
   const input = readInputs();
   let liquidBalance = input.assets;
-  const investmentBalances = Object.fromEntries(investments.map((item) => [item.id, 0]));
+  const investmentBalances = Object.fromEntries(investments.map(item => [item.id,
+    item.startDate <= input.planStartDate && (!item.endDate || item.endDate >= input.planStartDate)
+      ? item.openingValue || 0 : 0]));
   const policyInvestmentBalances = Object.fromEntries(
     policies
       .filter((policy) => policy.productType === "investmentLinked")
@@ -1109,7 +1117,7 @@ function projectPlan() {
         id: item.id,
         row: item.rebalanceSchedule?.find((schedule) => schedule.age === age),
         active: (!item.endDate || item.endDate > financial.date)
-          && item.startDate < addYearsToIso(financial.date, 1)
+          && item.startDate <= financial.date
       }))
       .filter(({ row, active }) => row && active);
     let rebalanceLiquidation = 0;
@@ -1135,9 +1143,11 @@ function projectPlan() {
     let policyInvestmentContribution = 0;
     let policyInvestmentLiquidation = 0;
     policies.filter((policy) => policy.productType === "investmentLinked").forEach((policy) => {
+      const period = policyPeriod(policy);
+      if (period.endAge < period.startAge) return;
       const item = {
-        startDate: dateForAge(policy.startAge, input),
-        endDate: dateForAge(policy.endAge + 1, input),
+        startDate: dateForAge(period.startAge, input),
+        endDate: dateForAge(period.endAge + 1, input),
         lumpSum: policy.investmentMode === "lumpSum" ? policy.investmentAmount : 0,
         cycle: policy.investmentCycle,
         returnRate: policy.investmentReturnRate
@@ -1180,6 +1190,7 @@ function projectPlan() {
       date: financial.date,
       income,
       mainIncome: financial.mainIncome,
+      pension: financial.pension || 0,
       sideIncome: financial.sideIncome,
       expense,
       tax: financial.tax,
@@ -1337,11 +1348,11 @@ function renderSimpleEditor() {
     const estimate = estimateStageAnnualExpense(editorDraft);
     return `<div class="modal-field-grid">
       <label>階段名稱<input data-draft-field="name" value="${escapeHtml(editorDraft.name)}"></label>
-      <label>年主業收入<input data-draft-field="annualIncome" type="number" min="0" step="10000" value="${editorDraft.annualIncome}"></label>
+      <label>年主業收入<input data-draft-field="annualIncome" type="number" min="0" step="any" value="${editorDraft.annualIncome}"></label>
       <label>主業年增(減)率 %<input data-draft-field="incomeGrowth" type="number" min="-100" max="100" step="0.1" value="${editorDraft.incomeGrowth}"></label>
       <label>主業增減模式<select data-draft-field="incomeGrowthMode"><option value="compound" ${editorDraft.incomeGrowthMode === "compound" ? "selected" : ""}>複利</option><option value="simple" ${editorDraft.incomeGrowthMode === "simple" ? "selected" : ""}>單利</option></select></label>
       <label>收入制度<select data-draft-field="incomeType">${Object.entries(INCOME_TYPE_OPTIONS).map(([value, label]) => `<option value="${value}" ${editorDraft.incomeType === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-      <label>年副業收入<input data-draft-field="sideIncome" type="number" min="0" step="10000" value="${editorDraft.sideIncome}"></label>
+      <label>年副業收入<input data-draft-field="sideIncome" type="number" min="0" step="any" value="${editorDraft.sideIncome}"></label>
       <label>副業年增(減)率 %<input data-draft-field="sideIncomeGrowth" type="number" min="-100" max="100" step="0.1" value="${editorDraft.sideIncomeGrowth}"></label>
       <label>副業增減模式<select data-draft-field="sideIncomeGrowthMode"><option value="compound" ${editorDraft.sideIncomeGrowthMode === "compound" ? "selected" : ""}>複利</option><option value="simple" ${editorDraft.sideIncomeGrowthMode === "simple" ? "selected" : ""}>單利</option></select></label>
       <label>生活支出比例 %<input data-draft-field="livingExpenseRate" type="number" min="0" max="100" step="0.1" value="${editorDraft.livingExpenseRate || 0}"></label>
@@ -1368,14 +1379,15 @@ function renderSimpleEditor() {
       <div class="annual-cost-row" data-contribution-index="${index}">
         <label>起始年齡<input data-contribution-field="startAge" type="number" min="0" step="1" value="${row.startAge}"></label>
         <label>結束年齡<input data-contribution-field="endAge" type="number" min="0" step="1" value="${row.endAge}"></label>
-        <label>定期定額<input data-contribution-field="recurringAmount" type="number" min="0" step="1000" value="${row.recurringAmount}"></label>
+        <label>定期定額<input data-contribution-field="recurringAmount" type="number" min="0" step="any" value="${row.recurringAmount}"></label>
         <button type="button" class="delete-btn" data-editor-action="remove-contribution" data-contribution-index="${index}">刪除</button>
       </div>
     `).join("") : `<p class="empty-list">尚未設定分年定期定額。</p>`;
     return `<div class="modal-field-grid">
       <label>投資項目<input data-draft-field="name" value="${escapeHtml(editorDraft.name)}"></label>
-      <label>一次投入<input data-draft-field="lumpSum" type="number" min="0" step="10000" value="${editorDraft.lumpSum}"></label>
-      <label>定期定額<input data-draft-field="recurringAmount" type="number" min="0" step="1000" value="${editorDraft.recurringAmount}"></label>
+      <label>期初市值（不扣現金）<input data-draft-field="openingValue" type="number" min="0" step="any" value="${editorDraft.openingValue || 0}"></label>
+      <label>一次新投入（扣現金）<input data-draft-field="lumpSum" type="number" min="0" step="any" value="${editorDraft.lumpSum}"></label>
+      <label>定期定額<input data-draft-field="recurringAmount" type="number" min="0" step="any" value="${editorDraft.recurringAmount}"></label>
       <label>週期<select data-draft-field="cycle">
         <option value="monthly" ${editorDraft.cycle === "monthly" ? "selected" : ""}>每月</option>
         <option value="quarterly" ${editorDraft.cycle === "quarterly" ? "selected" : ""}>每季</option>
@@ -1388,6 +1400,16 @@ function renderSimpleEditor() {
         <div class="modal-subsection-head"><strong>分年定期定額</strong><button type="button" class="add-benefit-btn" data-editor-action="add-contribution">新增</button></div>
         <div class="annual-cost-list">${scheduleRows}</div>
       </div>
+      <div class="full-field nested-editor">
+        <div class="modal-subsection-head"><strong>年初再平衡</strong><button type="button" class="add-benefit-btn" data-editor-action="add-weight">新增權重</button></div>
+        <p class="modal-help">以全部一般投資的期初餘額分配。當年沒填權重的項目歸零，合計不足 100% 的部分轉回現金，超過則按比例分攤。新投入另計。</p>
+        ${(editorDraft.rebalanceSchedule || []).map((row, i) => `
+          <div class="annual-cost-row" data-weight-index="${i}">
+            <label>年齡<input required type="number" min="18" max="100" data-weight="age" value="${row.age}"></label>
+            <label>目標比例 %<input required type="number" min="0" max="100" step="any" data-weight="targetWeight" value="${Number((row.targetWeight * 100).toFixed(8))}"></label>
+            <button type="button" class="delete-btn" data-editor-action="remove-weight">移除</button>
+          </div>`).join("")}
+      </div>
     </div>`;
   }
   return "";
@@ -1397,7 +1419,7 @@ function renderResourceEditor() {
   const costs = editorDraft.costs.length ? editorDraft.costs.map((cost, index) => `
     <div class="annual-cost-row" data-cost-index="${index}">
       <label>支出項目<input data-cost-field="name" value="${escapeHtml(cost.name)}"></label>
-      <label>每年金額<input data-cost-field="annualAmount" type="number" min="0" step="1000" value="${cost.annualAmount}"></label>
+      <label>每年金額<input data-cost-field="annualAmount" type="number" min="0" step="any" value="${cost.annualAmount}"></label>
       <button type="button" class="delete-btn" data-editor-action="delete-cost">刪除細項</button>
     </div>`).join("") : `<p class="empty-list">尚未加入年度預期支出。</p>`;
   const debtFields = editorType === "debt" ? `
@@ -1444,7 +1466,7 @@ function renderPolicyEditor() {
     <div class="benefit-row" data-benefit-index="${index}">
       <label>保障大類<select data-benefit-field="category">${categoryOptions(benefit.category)}</select></label>
       <label>給付細項<select data-benefit-field="type">${benefitTypeOptions(benefit.category, benefit.type)}</select></label>
-      <label>給付金額<input data-benefit-field="amount" type="number" min="0" step="1000" value="${benefit.amount}"></label>
+      <label>給付金額<input data-benefit-field="amount" type="number" min="0" step="any" value="${benefit.amount}"></label>
       <label>給付單位<select data-benefit-field="unit">${benefitUnitOptions(benefit.unit)}</select></label>
       <button type="button" class="delete-btn" data-editor-action="delete-benefit">刪除細項</button>
     </div>`).join("") : `<p class="empty-list">尚未加入保障細項。</p>`;
@@ -1489,6 +1511,7 @@ function renderPolicyEditor() {
       <label>保單類型<select data-draft-field="productType"><option value="protection" ${editorDraft.productType === "protection" ? "selected" : ""}>保障型保險</option><option value="investmentLinked" ${editorDraft.productType === "investmentLinked" ? "selected" : ""}>投資型保險</option></select></label>
       <label>保費方式<select data-draft-field="premiumMode"><option value="level" ${editorDraft.premiumMode === "level" ? "selected" : ""}>平準</option><option value="stepped" ${editorDraft.premiumMode === "stepped" ? "selected" : ""}>非平準</option></select></label>
       <label>平準年保費<input data-draft-field="premium" type="number" min="0" step="any" value="${editorDraft.premium}" ${editorDraft.premiumMode === "stepped" ? "disabled" : ""}></label>
+      <label>最後繳費年齡（含）<input data-draft-field="payUntil" type="number" min="1" max="100" placeholder="同保障期，不含另列投資款" value="${editorDraft.payUntil || ""}"></label>
       <label>起保年齡<input data-draft-field="startAge" type="number" min="0" max="100" value="${editorDraft.startAge}"></label>
       <label>保障到幾歲<input data-draft-field="endAge" type="number" min="0" max="100" value="${editorDraft.endAge}"></label>
       <label class="full-field">規劃重點<textarea data-draft-field="note" rows="3">${escapeHtml(editorDraft.note)}</textarea></label>
@@ -1504,6 +1527,22 @@ function validateEditorFields() {
   const fields = document.getElementById("editModalFields");
   const endDate = fields.querySelector('[data-draft-field="endDate"]');
   const endAge = fields.querySelector('[data-draft-field="endAge"]');
+  const pay = fields.querySelector('[data-draft-field="payUntil"]');
+  if (pay) pay.setCustomValidity(editorDraft.payUntil && (editorDraft.payUntil < editorDraft.startAge ||
+    editorDraft.payUntil > editorDraft.endAge) ? "最後繳費年齡須在保障期間內" : "");
+  const opening = fields.querySelector('[data-draft-field="openingValue"]');
+  const base = readInputs().planStartDate;
+  fields.querySelectorAll('[data-weight="age"]').forEach(field => {
+    const age = Number(field.value);
+    const date = dateForAge(age, readInputs());
+    const duplicate = editorDraft.rebalanceSchedule.filter(r => r.age === age).length > 1;
+    field.setCustomValidity(duplicate ? "同一投資同一年齡只能設定一次" :
+      date < editorDraft.startDate || (editorDraft.endDate && date >= editorDraft.endDate)
+      ? "再平衡須在該年度起日已持有且未到期" : "");
+  });
+  if (opening) opening.setCustomValidity(editorDraft.openingValue > 0 &&
+    (editorDraft.startDate > base || (editorDraft.endDate && editorDraft.endDate < base))
+    ? "期初市值僅適用於規劃基準日已持有的投資，請調整日期或改填新投入。" : "");
   if (endDate) endDate.setCustomValidity(editorDraft.startDate && editorDraft.endDate
     && editorDraft.endDate < editorDraft.startDate ? "結束日需晚於或等於開始日" : "");
   if (endAge) endAge.setCustomValidity(Number(editorDraft.endAge) < Number(editorDraft.startAge)
@@ -1632,7 +1671,7 @@ function renderBenefitMenu(policy, policyIndex) {
             <select data-benefit-field="type" aria-label="給付細項">${benefitTypeOptions(benefit.category, benefit.type)}</select>
           </label>
           <label>給付金額
-            <input data-benefit-field="amount" type="number" min="0" step="1000" value="${benefit.amount}" aria-label="給付金額">
+            <input data-benefit-field="amount" type="number" min="0" step="any" value="${benefit.amount}" aria-label="給付金額">
           </label>
           <label>給付單位
             <select data-benefit-field="unit" aria-label="給付單位">${benefitUnitOptions(benefit.unit)}</select>
@@ -1694,7 +1733,7 @@ function renderInvestments() {
   container.innerHTML = investments.length ? investments.map((item, index) => `
     <tr data-investment-index="${index}">
       <td data-label="投資名稱"><strong>${escapeHtml(item.name)}</strong></td>
-      <td data-label="一次投入">${formatMoney(item.lumpSum)}</td>
+      <td data-label="期初／新投入">${formatMoney(item.openingValue || 0)} / ${formatMoney(item.lumpSum)}</td>
       <td data-label="定期投入">${formatMoney(item.recurringAmount)}${item.contributionSchedule?.length ? `｜分年 ${item.contributionSchedule.length} 段` : ""}</td>
       <td data-label="投入週期">${item.cycle === "monthly" ? "每月" : item.cycle === "quarterly" ? "每季" : "每年"}</td>
       <td data-label="年報酬率">${item.returnRate}%</td>
@@ -1725,7 +1764,7 @@ function renderResourceCosts(item, kind, index) {
   const costs = item.costs.length ? item.costs.map((cost, costIndex) => `
     <div class="annual-cost-row" data-cost-index="${costIndex}">
       <label>支出項目<input data-cost-field="name" value="${escapeHtml(cost.name)}" aria-label="年度支出項目"></label>
-      <label>每年金額<input data-cost-field="annualAmount" type="number" min="0" step="1000" value="${cost.annualAmount}" aria-label="年度支出金額"></label>
+      <label>每年金額<input data-cost-field="annualAmount" type="number" min="0" step="any" value="${cost.annualAmount}" aria-label="年度支出金額"></label>
       <button type="button" class="delete-btn" data-action="delete-resource-cost">刪除細項</button>
     </div>
   `).join("") : `<p class="empty-list">尚未加入年度預期支出。</p>`;
@@ -1863,10 +1902,13 @@ function renderSelectedYear() {
   }
   document.getElementById("ageSnapshotStage").textContent = `${row.financeStage} · ${row.activeCount} 項保障`;
   document.getElementById("selectedAgeReadout").textContent = `${row.age}歲`;
+  document.getElementById("previousAge").disabled = row.age === projection[0].age;
+  document.getElementById("nextAge").disabled = row.age === 100;
   document.getElementById("cashflowYearLabel").textContent = `${row.age}歲・${row.date} 起一年`;
   const items = [
     ["期初現金", row.openingCash], ["現金利息", row.cashInterest],
-    ["年度收入", row.income], ["生活與持有支出", -row.consumptionExpense],
+    ["主副業收入", row.income - row.pension], ["稅後退休金", row.pension],
+    ["生活與持有支出", -row.consumptionExpense],
     ["所得稅", -row.incomeTax], ["貸款還款（含到期清償）", -row.debtRepayment],
     ["年度保費", -row.premium], ["投資投入", -row.investmentContribution],
     ["投資收回（含再平衡）", row.investmentLiquidation], ["期末現金", row.liquidAssets, true],
@@ -1927,6 +1969,7 @@ function renderAgeTable() {
     60,
     projection.find((row) => row.liquidAssets < 0)?.age,
     dateToAge(input.incomeEndDate, input),
+    input.retirementAge,
     70,
     80,
     90,
@@ -2314,6 +2357,8 @@ function applyImportedState(state) {
     || state.heldAssets || state.debtItems || state.expenseItems;
   if (!hasPlanningData) throw new Error("檔案中找不到可匯入的規劃資料");
 
+  document.getElementById("retirementAge").value = "";
+  document.getElementById("monthlyPension").value = "0";
   if (state.inputs) {
     Object.entries(state.inputs).forEach(([id, value]) => {
       const element = document.getElementById(id);
@@ -2390,6 +2435,7 @@ function createEmptyPlanState() {
   const inputs = Object.fromEntries(INPUT_IDS.map((id) => [id, "0"]));
   Object.assign(inputs, {
     currentAge: "24",
+    retirementAge: "",
     planStartDate: today,
     incomeStartDate: today,
     incomeEndDate: "",
@@ -2433,6 +2479,41 @@ function scheduleRecalculate() {
   });
 }
 
+function renderReview(input) {
+  const retirement = input.retirementAge;
+  const age = document.getElementById("retirementAge");
+  const invalid = age.validity.badInput || (age.value !== "" && !retirement);
+  age.setAttribute("aria-invalid", String(invalid));
+  const first = projection.find(r => r.liquidAssets < 0);
+  const row = projection.find(r => r.age >= retirement);
+  const status = invalid ? "請輸入 18 至 100 的整數年齡，退休設定尚未生效。"
+    : !retirement ? (input.monthlyPension ? "請填退休年齡，退休金才會計入。" : "未啟用，沿用收入起訖日。")
+    : `${row.age} 歲試算：${row.financeStage}，年收入 ${formatMoney(row.income)}，年收支結餘 ${formatMoney(row.operatingSurplus)}。`;
+  document.getElementById("retirementStatus").textContent = status;
+  const needsSetup = invalid || (!retirement && (!input.incomeEndDate || input.monthlyPension));
+  document.getElementById("reviewHeadline").textContent = needsSetup
+    ? "確認退休後的收入" : first ? `${first.age} 歲首次出現現金缺口` : "試算期間各年期末現金皆非負";
+  document.getElementById("reviewDetail").textContent = needsSetup
+    ? invalid || input.monthlyPension ? status : "未設定收入結束日或退休年齡。自訂階段以外，基礎收入會一路算到 100 歲。"
+    : first ? `該年期末現金 ${formatMoney(first.liquidAssets)}，未自動出售投資或房產補足。` : status;
+  const button = document.getElementById("reviewAction");
+  button.textContent = needsSetup ? "設定退休" : first ? "查看缺口年度" : retirement ? "查看退休年度" : "調整收入";
+  button.dataset.age = needsSetup ? "" : first?.age || (retirement ? row.age : "");
+}
+
+function annualCsv(rows) {
+  const fields = {
+    age: "年齡", date: "年度起日", openingCash: "期初現金", cashInterest: "現金利息",
+    mainIncome: "主業", sideIncome: "副業", pension: "稅後退休金", consumptionExpense: "生活與持有支出含資產稅",
+    incomeTax: "所得稅", debtRepayment: "還款", premium: "保費", operatingSurplus: "投資前年結餘",
+    investmentContribution: "投入", investmentLiquidation: "收回", liquidAssets: "期末現金",
+    investmentAssets: "投資餘額", heldAssetValue: "持有資產", debtValue: "負債", assets: "淨資產", totalGap: "一次金缺口"
+  };
+  return "\uFEFF" + [Object.values(fields).join(","), ...rows.map(row =>
+    Object.keys(fields).map(key => key === "date" ? row.date : Number(row[key].toFixed(2))).join(",")
+  )].join("\r\n");
+}
+
 function recalculate() {
   if (pendingCalculation !== null) {
     cancelAnimationFrame(pendingCalculation);
@@ -2448,7 +2529,10 @@ function recalculate() {
   renderEquivalentAssets();
   renderAgeTable();
   const input = readInputs();
-  document.getElementById("modelIncomeNotice").textContent = input.incomeEndDate
+  renderReview(input);
+  document.getElementById("modelIncomeNotice").textContent = input.retirementAge
+    ? `從 ${input.retirementAge} 歲起，基礎主副業改為每月稅後退休金 ${formatMoney(input.monthlyPension)}。自訂階段優先。`
+    : input.incomeEndDate
     ? "已設定基礎收入結束日；各人生階段仍依各自日期與收入設定計算。"
     : "尚未設定基礎收入結束日：沒有其他階段覆蓋時，模型會將基礎收入延續至 100 歲。請在基本資料中填入預計退休日期，並另列退休後收入。";
   renderSelectedYear();
@@ -2462,7 +2546,7 @@ function exportAll() {
   const payload = {
     format: "insurance-planning-complete",
     version: 1,
-    calculationVersion: "2026.10",
+    calculationVersion: "2026.12",
     exportedAt: new Date().toISOString(),
     state: collectState(),
     projection
@@ -2471,7 +2555,7 @@ function exportAll() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `保障缺口完整規劃_${isoDate(new Date())}.json`;
+  link.download = `life-plan-${isoDate(new Date())}.json`;
   link.click();
   URL.revokeObjectURL(url);
   setFileStatus("已匯出完整規劃檔", "success");
@@ -2532,10 +2616,35 @@ function scrollToPlanningSection(target, focusTarget) {
 }
 
 function bindEvents() {
-  document.fonts?.ready.then(() => updateNavigationIndicator());
-  window.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener("change", (event) => {
-    if (event.matches) document.querySelectorAll(".motion-value").forEach((element) => valueAnimations.get(element)?.cancel());
+  document.getElementById("reviewAction").addEventListener("click", event => {
+    const age = event.currentTarget.dataset.age;
+    if (!age) {
+      setActiveView("finance");
+      const target = document.getElementById("retirementAge");
+      target.scrollIntoView({block: "center"});
+      target.focus({preventScroll: true});
+      return;
+    }
+    selectProjectionAge(age);
+    const details = document.getElementById("yearCashflow").closest("details");
+    details.open = true;
+    scrollToPlanningSection(details, details.querySelector("summary"));
   });
+  for (const [id, step] of [["previousAge", -1], ["nextAge", 1], ["jumpAge", 0]]) {
+    document.getElementById(id).addEventListener("click", () => {
+      chartHoverActive = false;
+      selectProjectionAge(step ? Number(document.getElementById("selectedAge").value) + step : projection[0].age);
+    });
+  }
+  document.getElementById("exportYears").addEventListener("click", () => {
+    recalculate();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([annualCsv(projection)], {type:"text/csv;charset=utf-8"}));
+    link.download = `life-plan-annual-${isoDate(new Date())}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+  document.fonts?.ready.then(() => updateNavigationIndicator());
   document.querySelectorAll("[data-view-target]").forEach((button) => {
     button.addEventListener("click", () => {
       if (button.dataset.viewTarget === activeView) return;
@@ -2747,8 +2856,7 @@ function bindEvents() {
     scrollToPlanningSection(document.getElementById("ageChecklist"), document.getElementById("ageChecklistTitle"));
   });
   const lineCanvas = document.getElementById("lineChart");
-  lineCanvas.addEventListener("pointermove", (event) => {
-    if (event.pointerType === "touch") return;
+  lineCanvas.addEventListener("click", (event) => {
     const rect = lineCanvas.getBoundingClientRect();
     const left = rect.width < 360 ? 54 : 70;
     const right = rect.width - 18;
@@ -2969,6 +3077,13 @@ function bindEvents() {
       return;
     }
 
+    const weight = event.target.dataset.weight;
+    if (weight) {
+      const i = Number(event.target.closest("[data-weight-index]").dataset.weightIndex);
+      editorDraft.rebalanceSchedule[i][weight] = Number(event.target.value) / (weight === "age" ? 1 : 100);
+      validateEditorFields();
+      return;
+    }
     const contributionField = event.target.dataset.contributionField;
     if (contributionField) {
       const row = event.target.closest("[data-contribution-index]");
@@ -2981,7 +3096,16 @@ function bindEvents() {
     const action = event.target.dataset.editorAction;
     if (!action || !editorDraft) return;
 
-    if (action === "calculate-debt-payment") {
+    if (["add-rider", "edit-rider"].includes(action) && !validateEditorFields()) {
+      document.getElementById("editModalForm").reportValidity();
+      return;
+    }
+    if (action === "add-weight") {
+      editorDraft.rebalanceSchedule ||= [];
+      editorDraft.rebalanceSchedule.push({id: makeId("rebalance"), age: readInputs().currentAge, targetWeight: 1});
+    } else if (action === "remove-weight") {
+      editorDraft.rebalanceSchedule.splice(Number(event.target.closest("[data-weight-index]").dataset.weightIndex), 1);
+    } else if (action === "calculate-debt-payment") {
       editorDraft.monthlyPayment = Math.round(
         calculateMonthlyLoanPayment(editorDraft.value, editorDraft.interestRate, editorDraft.loanYears)
       );
