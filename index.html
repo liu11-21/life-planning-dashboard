@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>人生規劃儀表板</title>
   <link rel="stylesheet" href="./styles.css?v=20261229b">
-  <link rel="stylesheet" href="./workspace.css?v=20261229b">
+  <link rel="stylesheet" href="./workspace.css?v=20261229c">
 </head>
 <body class="theme-dark">
   <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
@@ -368,6 +368,25 @@
           </article>
         </section>
 
+        <section id="yearOverview" data-view-section="overview" class="chart-panel">
+          <div class="ledger-head">
+            <div><h2>年度財務總覽</h2><p id="ledgerPeriod"></p></div>
+            <div class="ledger-controls">
+              <label>查看年度<select id="ledgerAge"></select></label>
+              <button type="button" class="secondary" id="ledgerRetire">退休年</button>
+              <button type="button" class="secondary" id="ledgerReset">今年</button>
+            </div>
+          </div>
+          <div class="ledger-columns">
+            <article><header><h3>期末淨資產</h3><strong id="ledgerNet"></strong></header>
+              <div id="balanceBars" class="ledger-bars"></div>
+            </article>
+            <article><header><h3>全年現金增減</h3><strong id="ledgerChange"></strong></header>
+              <div id="flowBars" class="ledger-bars"></div>
+            </article>
+          </div>
+          <p class="ledger-note" id="ledgerCheck" role="status"></p>
+        </section>
         <section id="projectionCharts" class="chart-grid" data-view-section="overview">
           <article class="chart-panel wide-panel">
             <div class="chart-head">
@@ -376,9 +395,9 @@
                 <p>紅色為保障缺口；銀白色為現金；藍色為投資；灰金色為不動產。</p>
               </div>
               <div class="equivalent-assets">
-                <span id="equivalentAssetsAge">24歲約當現金總和</span>
+                <span id="equivalentAssetsAge">期末淨資產</span>
                 <strong id="equivalentAssetsTotal">0</strong>
-                <small>現金＋投資＋不動產</small>
+                <small>現金＋投資＋持有資產－負債</small>
               </div>
 
             </div>
@@ -400,7 +419,7 @@
             <details class="cashflow-details">
               <summary><span class="disclosure-label"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-list"></use></svg>年度收支明細</span><span id="cashflowYearLabel">24歲</span></summary>
               <div id="yearCashflow" class="cashflow-grid"></div>
-              <p class="form-help">年度期末現金＝期初現金＋利息＋收入−支出−保費−投資投入＋投資收回。淨資產另加投資、持有資產並扣除還款後的負債。</p>
+              <p class="form-help">期末現金＝期初現金＋利息＋收入−支出−保費−投資投入＋投資收回−買價＋售款＋撥款。定存已含於投資，借款不是收入。</p>
             </details>
 
           </article>
@@ -430,7 +449,8 @@
               <h2><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-trend"></use></svg>投資項目</h2>
               <p>已持有的投資填「期初市值」，不要再計入期初現金。只有新投入和定期定額會扣款。</p>
             </div>
-            <button id="addInvestment" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg>新增投資</button>
+            <div class="button-row"><button id="addDeposit" type="button" class="secondary">新增定存</button>
+            <button id="addInvestment" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg>新增投資</button></div>
           </div>
           <div class="table-wrap">
             <table class="investment-table">
@@ -444,7 +464,7 @@
           <div class="section-head policy-head">
             <div>
               <h2><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-home"></use></svg>不動產</h2>
-              <p>房屋、土地等不動產獨立估值，依年增(減)率計入不動產折線與約當總和。</p>
+              <p>房屋、土地依年增減率估算期末市值。可選擇買入扣款與出售入帳，房貸另設。</p>
             </div>
             <button id="addRealEstate" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg>新增不動產</button>
           </div>
@@ -523,7 +543,7 @@
           </div>
           <div class="scope-grid">
             <article><span class="scope-badge">需自行補入</span><h3>退休與家庭階段</h3><p>勞保、勞退、退休金、子女教育及父母照顧沒有自動推估。可在收入階段與支出中補入預計金額。</p></article>
-            <article><span class="scope-badge">估值不含交易款</span><h3>買房、換車與借款</h3><p>持有資產的估值不會自動帶入購買支出、出售收入或貸款撥款，還需要規劃對應的資金來源。</p></article>
+            <article><span class="scope-badge">選擇入帳方式</span><h3>買房、換車與借款</h3><p>預設只記餘額。若要模擬交易，請逐筆啟用買價扣款、出售收款與本金撥入，並另填貸款清償日。交易稅費不自動估算。</p></article>
             <article><span class="scope-badge">仍需核對</span><h3>保單繳費與理賠條件</h3><p>可設定最後繳費年齡。附約依主約有效期截短，同類給付加總，未判斷互斥理賠、延續條款與豁免。</p></article>
             <article><span class="scope-badge">固定假設</span><h3>市場與未來稅務</h3><p>尚未模擬報酬波動、投資稅費、匯率與未來稅制。收入和生活費仍以年度取樣，受扶養免稅人數沿用目前設定。</p></article>
           </div>
@@ -571,6 +591,6 @@
     </section>
   </div>
 
-  <script src="./app.js?v=20261229b"></script>
+  <script src="./app.js?v=20261229c"></script>
 </body>
 </html>

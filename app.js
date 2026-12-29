@@ -50,8 +50,7 @@ const VEHICLE_LICENSE_TAX = [
 const VEHICLE_ROAD_FEE = [
   [500, 2160], [600, 2880], [1200, 4320], [1800, 4800], [2400, 6180],
   [3000, 7200], [3600, 8640], [4200, 9810], [4800, 11220], [5400, 12180],
-  [6000, 13080], [6600, 13950], [7200, 14910], [7800, 15720], [8400, 16560],
-  [9000, 17430], [9600, 18300], [10200, 19170], [Infinity, 20100]
+  [6000, 13080], [6600, 13950], [7200, 14910], [8000, 15720]
 ];
 
 const INPUT_IDS = [
@@ -534,6 +533,7 @@ function normalizeInvestments(list) {
   return list.map((item) => ({
     id: item.id || makeId("investment"),
     name: item.name || "未命名投資",
+    product: item.product === "deposit" ? "deposit" : "market",
     lumpSum: Number(item.lumpSum) || 0,
     openingValue: Math.max(0, Number(item.openingValue) || 0),
     recurringAmount: Number(item.recurringAmount) || 0,
@@ -580,7 +580,11 @@ function normalizeResources(list, kind) {
           ? "realEstate"
           : "other"))
       : "",
-    value: Number(item.value ?? item.balance) || 0,
+    value: Math.max(0, Number(item.value ?? item.balance) || 0),
+    transfer: item.transfer === "yes" ? "yes" : "no",
+    sale: item.sale === "yes" ? "yes" : "no",
+    saleAmount: Math.max(0, Number(item.saleAmount) || 0),
+    fuel: item.fuel === "diesel" ? "diesel" : "gas",
     annualGrowthRate: kind === "asset" ? Number(item.annualGrowthRate) || 0 : 0,
     growthMode: kind === "asset" ? (item.growthMode === "simple" ? "simple" : "compound") : "",
     taxCategory: kind === "asset"
@@ -634,10 +638,10 @@ function debtBalanceAtDate(item, date) {
   return Math.max(0, principal * Math.exp(logGrowth) - payment * Math.expm1(logGrowth) / monthlyRate);
 }
 
-function debtScheduleForYear(item, date, includeStartPayoff = false) {
-  const yearEnd = addYearsToIso(date, 1);
+function debtScheduleForYear(item, date, includeStartPayoff = false, yearEnd = addYearsToIso(date, 1)) {
   const startDate = item.startDate || date;
   if (startDate >= yearEnd) return { payment: 0, balance: 0 };
+  if (item.endDate === startDate && startDate >= date) return {payment: item.value, balance: 0};
   if (item.endDate && item.endDate <= date) {
     const payment = includeStartPayoff && item.endDate === date ? debtBalanceAtDate(item, date) : 0;
     return { payment, balance: 0 };
@@ -661,8 +665,8 @@ function debtScheduleForYear(item, date, includeStartPayoff = false) {
   return { payment: total, balance };
 }
 
-function debtPaymentForYear(item, date, includeStartPayoff = false) {
-  return debtScheduleForYear(item, date, includeStartPayoff).payment;
+function debtPaymentForYear(item, date, includeStartPayoff = false, yearEnd) {
+  return debtScheduleForYear(item, date, includeStartPayoff, yearEnd).payment;
 }
 
 function hasSalaryDeduction(incomeType) {
@@ -678,7 +682,7 @@ function estimateIncomeTax(mainIncome, sideIncome, input, incomeType = "salary")
   if (!annualIncome) return 0;
   const spouseCount = input.maritalStatus === "married" ? 1 : 0;
   const familyMembers = 1 + spouseCount + Math.max(0, Math.floor(input.dependentsCount));
-  const exemption = familyMembers * 101000;
+  const exemption = familyMembers * 101000 + (input.taxAge >= 70 ? 50500 : 0);
   const standardDeduction = spouseCount ? 272000 : 136000;
   const salaryDeduction = Math.min(227000, salaryIncome);
   const taxableIncome = Math.max(0, annualIncome - exemption - standardDeduction - salaryDeduction);
@@ -694,7 +698,7 @@ function tableAmount(value, table) {
 function annualAssetTax(item) {
   if (item.taxCategory === "vehicle") {
     return tableAmount(item.vehicleCC, VEHICLE_LICENSE_TAX)
-      + tableAmount(item.vehicleCC, VEHICLE_ROAD_FEE);
+      + (item.vehicleCC >= 251 ? Math.round(tableAmount(item.vehicleCC, VEHICLE_ROAD_FEE) * (item.fuel === "diesel" ? 0.6 : 1)) : 0);
   }
   if (item.taxCategory === "house") {
     return Math.max(0, Number(item.houseTaxBase) || 0) * Math.max(0, Number(item.houseTaxRate) || 0) / 100;
@@ -703,6 +707,7 @@ function annualAssetTax(item) {
 }
 
 function assetTaxAtDate(item, date) {
+  if (item.sale === "yes" && item.endDate === date) return 0;
   return isDateActive(date, item.startDate, item.endDate) ? annualAssetTax(item) : 0;
 }
 
@@ -732,10 +737,16 @@ function isRealEstateAsset(item) {
   return item.assetClass === "realEstate";
 }
 
-function fixedExpenseAtDate(item, date) {
-  if (!isDateActive(date, item.startDate, item.endDate)) return 0;
-  const yearsActive = monthsBetween(item.startDate, date) / 12;
-  return Math.max(0, applyAnnualChange(item.monthlyAmount * 12, item.annualGrowthRate, yearsActive, item.growthMode));
+function fixedExpenseAtDate(item, date, next = addYearsToIso(date, 1)) {
+  if (item.startDate >= next || (item.endDate && item.endDate < date)) return 0;
+  let total = 0;
+  let month = monthsBetween(item.startDate, date);
+  for (let i = 0; i < 15; i++, month++) {
+    const due = addMonthsToIso(item.startDate, month);
+    if (due >= next || (item.endDate && due > item.endDate)) break;
+    if (due >= date) total += Math.max(0, applyAnnualChange(item.monthlyAmount, item.annualGrowthRate, Math.floor(month / 12), item.growthMode));
+  }
+  return total;
 }
 
 function annualExpenseAtDate(date, input, mainIncome = 0, sideIncome = 0, incomeType = input.incomeType, livingExpenseRate = 0) {
@@ -746,13 +757,13 @@ function annualExpenseAtDate(date, input, mainIncome = 0, sideIncome = 0, income
     ? Math.max(0, Number(income) || 0) * livingExpenseRate / 100
     : input.monthlyLivingExpense * 12 * inflationFactor;
   const resourceExpense = [...heldAssets, ...debtItems]
-    .filter((item) => isDateActive(date, item.startDate, item.endDate))
+    .filter((item) => isDateActive(date, item.startDate, item.endDate) && !(item.sale === "yes" && item.endDate === date))
     .flatMap((item) => item.costs)
     .reduce((sum, cost) => sum + cost.annualAmount, 0);
-  const debtRepayment = debtItems.reduce((sum, item) => sum + debtPaymentForYear(item, date, date === input.planStartDate), 0);
+  const debtRepayment = debtItems.reduce((sum, item) => sum + debtPaymentForYear(item, date, date === input.planStartDate, input.yearEnd), 0);
   const incomeTax = estimateIncomeTax(mainIncome, sideIncome, input, incomeType);
   const assetTax = heldAssets.reduce((sum, item) => sum + assetTaxAtDate(item, date), 0);
-  const fixedExpense = fixedExpenses.reduce((sum, item) => sum + fixedExpenseAtDate(item, date), 0);
+  const fixedExpense = fixedExpenses.reduce((sum, item) => sum + fixedExpenseAtDate(item, date, input.yearEnd), 0);
   return {
     total: livingExpense + fixedExpense + resourceExpense + debtRepayment + incomeTax + assetTax,
     tax: incomeTax + assetTax,
@@ -767,6 +778,7 @@ function annualExpenseAtDate(date, input, mainIncome = 0, sideIncome = 0, income
 
 function financialAtAge(age, input) {
   const date = dateForAge(age, input);
+  input = {...input, taxAge: age, yearEnd: dateForAge(age + 1, input)};
   const baseYear = age - input.currentAge;
   const activeStage = financeStages.filter(
     (stage) => isDateActive(date, stage.startDate, stage.endDate)
@@ -842,7 +854,7 @@ function estimateStageAnnualExpense(stage) {
   const mainIncome = Math.max(0, Number(stage.annualIncome) || 0);
   const sideIncome = Math.max(0, Number(stage.sideIncome) || 0);
   const income = mainIncome + sideIncome;
-  const expenses = annualExpenseAtDate(startDate, input, mainIncome, sideIncome, stage.incomeType, stage.livingExpenseRate);
+  const expenses = annualExpenseAtDate(startDate, {...input, taxAge: dateToAge(startDate, input)}, mainIncome, sideIncome, stage.incomeType, stage.livingExpenseRate);
   const estimatedAge = Math.min(100, Math.max(
     input.currentAge,
     input.currentAge + Math.floor(monthsBetween(input.planStartDate, startDate) / 12)
@@ -956,7 +968,7 @@ function needsAtAge(age, input, financial) {
     .reduce((sum, item) => sum + debtBalanceAtDate(item, financial.date), 0);
   const supportYearsRemaining = Math.max(0, input.dependentSupportYears - year);
   const activeDependents = supportYearsRemaining > 0 ? Math.max(0, Math.floor(input.dependentsCount)) : 0;
-  const estateAssetValue = heldAssets
+  const estateAssetValue = heldAssets.filter(item => !(item.sale === "yes" && item.endDate === financial.date))
     .reduce((sum, item) => sum + assetValueAtDate(item, financial.date), 0);
   const debtNeed = activeDependents > 0 || input.maritalStatus === "married"
     ? grossDebtNeed
@@ -999,7 +1011,7 @@ function safeRatio(numerator, denominator) {
 function financialRatiosAtAge(financial, premium, { liquidAssets, investmentAssets, heldAssetValue, debtValue }) {
   const shortTermDebtValue = debtItems
     .filter(isShortTermConsumerDebt)
-    .reduce((sum, item) => sum + debtScheduleForYear(item, financial.date).balance, 0);
+    .reduce((sum, item) => sum + debtScheduleForYear(item, financial.date, false, financial.yearEnd).balance, 0);
   const financingDebtValue = Math.max(0, debtValue - shortTermDebtValue);
   const positiveLiquidAssets = Math.max(0, liquidAssets);
   const financingAssets = Math.max(0, investmentAssets) + Math.max(0, heldAssetValue);
@@ -1032,8 +1044,7 @@ function periodicContributionFutureValue(amount, annualRate, cycle) {
   return periodicAmount * rate / periodRate * (1 + periodRate);
 }
 
-function investmentForYear(item, openingBalance, date, recurringAmount, firstYear) {
-  const yearEnd = addYearsToIso(date, 1);
+function investmentForYear(item, openingBalance, date, recurringAmount, firstYear, yearEnd = addYearsToIso(date, 1)) {
   const origin = item.startDate || date;
   if (origin >= yearEnd || (item.endDate && item.endDate < date)) {
     return { balance: 0, contribution: 0, liquidation: openingBalance };
@@ -1074,10 +1085,41 @@ function recurringInvestmentAmountAtAge(item, age) {
   return row ? row.recurringAmount : 0;
 }
 
+// New purchases and drawdowns are booked in [date, next); maturity is paid at period close.
+function transactionsForYear(date, next) {
+  const inYear = day => day && day >= date && day < next;
+  let purchase = 0, proceeds = 0, heldAssetValue = 0, realEstateValue = 0;
+  for (const item of heldAssets) {
+    if (item.transfer === "yes" && inYear(item.startDate)) purchase += item.value;
+    if (item.sale === "yes" && inYear(item.endDate)) proceeds += item.saleAmount;
+    if (item.startDate >= next || (item.endDate && item.endDate < next)) continue;
+    const value = assetValueAtDate(item, next);
+    heldAssetValue += value;
+    if (isRealEstateAsset(item)) realEstateValue += value;
+  }
+  const drawdown = debtItems.reduce((sum, d) =>
+    sum + (d.transfer === "yes" && inYear(d.startDate) ? d.value : 0), 0);
+  return { purchase, proceeds, drawdown, heldAssetValue, realEstateValue };
+}
+
+// Simple ACT/365, accrued value is not available cash until maturity.
+function depositForYear(item, date, next, base) {
+  const start = item.startDate < base ? base : item.startDate;
+  if (!item.endDate || start >= next || item.endDate < date || (item.endDate === date && date !== base && start !== date))
+    return {balance:0, contribution:0, liquidation:0};
+  const principal = Math.max(0, Number(item.lumpSum) || 0) + (item.startDate <= base ? item.openingValue || 0 : 0);
+  const due = item.endDate <= next;
+  const days = Math.max(0, (Date.parse(due ? item.endDate : next) - Date.parse(start)) / 86400000);
+  const value = principal * (1 + Math.max(0, item.returnRate) * days / 36500);
+  return { balance: due ? 0 : value, contribution: start >= date ? Math.max(0, item.lumpSum) : 0, liquidation: due ? value : 0 };
+}
+
 function projectPlan() {
   const input = readInputs();
   let liquidBalance = input.assets;
-  const investmentBalances = Object.fromEntries(investments.map(item => [item.id,
+  const market = investments.filter(i => i.product !== "deposit");
+  const deposits = investments.filter(i => i.product === "deposit");
+  const investmentBalances = Object.fromEntries(market.map(item => [item.id,
     item.startDate <= input.planStartDate && (!item.endDate || item.endDate >= input.planStartDate)
       ? item.openingValue || 0 : 0]));
   const policyInvestmentBalances = Object.fromEntries(
@@ -1089,6 +1131,8 @@ function projectPlan() {
 
   for (let age = input.currentAge; age <= 100; age += 1) {
     const financial = financialAtAge(age, input);
+    const next = dateForAge(age + 1, input);
+    financial.yearEnd = next;
     const income = financial.income;
     const expense = financial.expense;
     const active = activePoliciesAt(age);
@@ -1112,7 +1156,7 @@ function projectPlan() {
       gaps[item.key] = Math.max(0, needs[item.key] - coverage[item.key]);
     });
 
-    const rebalanceRows = investments
+    const rebalanceRows = market
       .map((item) => ({
         id: item.id,
         row: item.rebalanceSchedule?.find((schedule) => schedule.age === age),
@@ -1132,9 +1176,9 @@ function projectPlan() {
     }
     let investmentContribution = 0;
     let investmentLiquidation = rebalanceLiquidation;
-    investments.forEach((item) => {
+    market.forEach((item) => {
       const result = investmentForYear(item, investmentBalances[item.id], financial.date,
-        recurringInvestmentAmountAtAge(item, age), age === input.currentAge);
+        recurringInvestmentAmountAtAge(item, age), age === input.currentAge, next);
       investmentBalances[item.id] = result.balance;
       investmentContribution += result.contribution;
       investmentLiquidation += result.liquidation;
@@ -1154,30 +1198,34 @@ function projectPlan() {
       };
       const amount = policy.investmentMode === "recurring" ? policy.investmentAmount : 0;
       const result = investmentForYear(item, policyInvestmentBalances[policy.id], financial.date,
-        amount, age === input.currentAge);
+        amount, age === input.currentAge, next);
       policyInvestmentBalances[policy.id] = result.balance;
       policyInvestmentContribution += result.contribution;
       policyInvestmentLiquidation += result.liquidation;
     });
 
-    const totalInvestmentContribution = investmentContribution + policyInvestmentContribution;
-    const totalInvestmentLiquidation = investmentLiquidation + policyInvestmentLiquidation;
+    let depositAssets = 0, depositContribution = 0, depositLiquidation = 0;
+    for (const item of deposits) {
+      const result = depositForYear(item, financial.date, next, input.planStartDate);
+      depositAssets += result.balance;
+      depositContribution += result.contribution;
+      depositLiquidation += result.liquidation;
+    }
+    const totalInvestmentContribution = investmentContribution + policyInvestmentContribution + depositContribution;
+    const totalInvestmentLiquidation = investmentLiquidation + policyInvestmentLiquidation + depositLiquidation;
 
     const cashGrowthRate = Math.max(-100, Number(input.cashReturnRate) || 0) / 100;
     const openingCash = liquidBalance;
     const cashInterest = age === input.currentAge ? 0 : Math.max(0, openingCash) * cashGrowthRate;
     const operatingSurplus = income - expense - premium;
-    liquidBalance += cashInterest + operatingSurplus - totalInvestmentContribution + totalInvestmentLiquidation;
+    const {purchase, proceeds, drawdown, heldAssetValue, realEstateValue} = transactionsForYear(financial.date, next);
+    liquidBalance += cashInterest + operatingSurplus - totalInvestmentContribution + totalInvestmentLiquidation
+      - purchase + proceeds + drawdown;
     const marketInvestmentTotal = Object.values(investmentBalances).reduce((sum, value) => sum + value, 0);
     const policyInvestmentTotal = Object.values(policyInvestmentBalances).reduce((sum, value) => sum + value, 0);
-    const investmentTotal = marketInvestmentTotal + policyInvestmentTotal;
-    const heldAssetValue = heldAssets
-      .reduce((sum, item) => sum + assetValueAtDate(item, financial.date), 0);
-    const realEstateValue = heldAssets
-      .filter(isRealEstateAsset)
-      .reduce((sum, item) => sum + assetValueAtDate(item, financial.date), 0);
+    const investmentTotal = marketInvestmentTotal + policyInvestmentTotal + depositAssets;
     const debtValue = debtItems
-      .reduce((sum, item) => sum + debtScheduleForYear(item, financial.date).balance, 0);
+      .reduce((sum, item) => sum + debtScheduleForYear(item, financial.date, false, next).balance, 0);
     const netAssets = liquidBalance + investmentTotal + heldAssetValue - debtValue;
     const financialRatios = financialRatiosAtAge(
       financial,
@@ -1188,6 +1236,7 @@ function projectPlan() {
     rows.push({
       age,
       date: financial.date,
+      purchase, proceeds, drawdown, depositAssets, depositContribution, depositLiquidation,
       income,
       mainIncome: financial.mainIncome,
       pension: financial.pension || 0,
@@ -1235,9 +1284,9 @@ function projectPlan() {
 
 function formatMoney(value, compact = false) {
   if (!Number.isFinite(value)) {
-    return "0";
+    return "無法估算";
   }
-  const sign = value < 0 ? "-" : "";
+  const sign = value <= -0.5 ? "-" : "";
   const absolute = Math.abs(value);
   if (compact && absolute >= 100000000) {
     return `${sign}${(absolute / 100000000).toFixed(1)}億`;
@@ -1344,6 +1393,17 @@ function openStageManager() {
 }
 
 function renderSimpleEditor() {
+  if (editorType === "investment" && editorDraft.product === "deposit") {
+    return `<div class="modal-field-grid">
+      <label>定存名稱<input data-draft-field="name" value="${escapeHtml(editorDraft.name)}"></label>
+      <label>年利率 %<input required type="number" min="0" max="100" step="any" data-draft-field="returnRate" value="${editorDraft.returnRate}"></label>
+      <label>期初已有本金（不扣現金）<input type="number" min="0" step="any" data-draft-field="openingValue" value="${editorDraft.openingValue || 0}"></label>
+      <label>新存入本金（扣現金）<input type="number" min="0" step="any" data-draft-field="lumpSum" value="${editorDraft.lumpSum}"></label>
+      <label>起存日<input required type="date" data-draft-field="startDate" value="${editorDraft.startDate}"></label>
+      <label>到期日<input required type="date" data-draft-field="endDate" value="${editorDraft.endDate}"></label>
+      <p class="modal-help full-field">單利，實際天數 ÷ 365。從起存日與規劃基準日較晚者開始計息。未到期列入定存本息，不參與再平衡；到期結清轉回現金，不自動續存。未扣稅費。</p>
+    </div>`;
+  }
   if (editorType === "stage") {
     const estimate = estimateStageAnnualExpense(editorDraft);
     return `<div class="modal-field-grid">
@@ -1436,7 +1496,8 @@ function renderResourceEditor() {
         <option value="vehicle" ${editorDraft.taxCategory === "vehicle" ? "selected" : ""}>自用小客車</option>
         <option value="house" ${editorDraft.taxCategory === "house" ? "selected" : ""}>自住房屋</option>
       </select></label>
-      ${editorDraft.taxCategory === "vehicle" ? `<label>汽車排氣量 cc<input data-draft-field="vehicleCC" type="number" min="0" step="1" value="${editorDraft.vehicleCC}"></label>
+      ${editorDraft.taxCategory === "vehicle" ? `<label>汽車排氣量 cc<input required data-draft-field="vehicleCC" type="number" min="251" max="8000" step="1" value="${editorDraft.vehicleCC}"></label>
+      <label>燃料<select data-draft-field="fuel"><option value="gas">汽油</option><option value="diesel" ${editorDraft.fuel === "diesel" ? "selected" : ""}>柴油</option></select></label>
       <div class="loan-calculator full-field"><span>估算牌照稅與公路養管費：每年 ${formatMoney(annualAssetTax(editorDraft))}</span></div>` : ""}
       ${editorDraft.taxCategory === "house" ? `<label>房屋評定現值<input data-draft-field="houseTaxBase" type="number" min="0" step="any" value="${editorDraft.houseTaxBase}"></label>
       <label>房屋稅率 %<select data-draft-field="houseTaxRate"><option value="1" ${editorDraft.houseTaxRate === 1 ? "selected" : ""}>單一自住 1%</option><option value="1.2" ${editorDraft.houseTaxRate === 1.2 ? "selected" : ""}>自住 1.2%</option></select></label>
@@ -1445,7 +1506,11 @@ function renderResourceEditor() {
       <label>項目<input data-draft-field="name" value="${escapeHtml(editorDraft.name)}"></label>
       ${editorType === "asset" ? `<label>資產分類<select data-draft-field="assetClass"><option value="realEstate" ${editorDraft.assetClass === "realEstate" ? "selected" : ""}>不動產</option><option value="other" ${editorDraft.assetClass === "other" ? "selected" : ""}>其他持有資產</option></select></label>` : ""}
       <label>類型<input data-draft-field="type" value="${escapeHtml(editorDraft.type)}"></label>
-      <label>${editorType === "asset" ? "起始估計價值" : "目前貸款餘額"}<input data-draft-field="value" type="number" min="0" step="any" value="${editorDraft.value}"></label>
+      <label>${editorType === "asset" ? "起始價值／全額買價" : "起始餘額／借款本金"}<input data-draft-field="value" type="number" min="0" step="any" value="${editorDraft.value}"></label>
+      <label>開始日資金處理<select data-draft-field="transfer"><option value="no">僅記錄餘額，不動用現金</option><option value="yes" ${editorDraft.transfer === "yes" ? "selected" : ""}>${editorType === "asset" ? "以全額買價扣款" : "借款本金撥入現金"}</option></select></label>
+      ${editorType === "asset" ? `<label>結束日處理<select data-draft-field="sale"><option value="no">移除資產，不回收現金</option><option value="yes" ${editorDraft.sale === "yes" ? "selected" : ""}>出售並入帳</option></select></label>
+      ${editorDraft.sale === "yes" ? `<label>售價扣費後金額（還貸前）<input type="number" min="0" step="any" required data-draft-field="saleAmount" value="${editorDraft.saleAmount ?? ""}"></label>` : ""}` : ""}
+      <p class="modal-help full-field">既有部位選「僅記錄」。購屋貸款請分別設定全額買價與貸款撥款，不要再扣頭期款。基準日前的交易不重算，售屋不會自動清償貸款。</p>
       ${editorType === "asset" ? `<label>預期年增(減)率 %<input data-draft-field="annualGrowthRate" type="number" min="-100" max="100" step="any" value="${editorDraft.annualGrowthRate}"></label>` : ""}
       ${editorType === "asset" ? `<label>增減模式<select data-draft-field="growthMode"><option value="compound" ${editorDraft.growthMode === "compound" ? "selected" : ""}>複利</option><option value="simple" ${editorDraft.growthMode === "simple" ? "selected" : ""}>單利</option></select></label>` : ""}
       ${debtFields}
@@ -1526,6 +1591,9 @@ function validateEditorFields() {
   if (!editorDraft) return true;
   const fields = document.getElementById("editModalFields");
   const endDate = fields.querySelector('[data-draft-field="endDate"]');
+  if (endDate && editorType === "asset") endDate.required = editorDraft.sale === "yes";
+  const start = fields.querySelector('[data-draft-field="startDate"]');
+  if (start) start.required = true;
   const endAge = fields.querySelector('[data-draft-field="endAge"]');
   const pay = fields.querySelector('[data-draft-field="payUntil"]');
   if (pay) pay.setCustomValidity(editorDraft.payUntil && (editorDraft.payUntil < editorDraft.startAge ||
@@ -1543,8 +1611,13 @@ function validateEditorFields() {
   if (opening) opening.setCustomValidity(editorDraft.openingValue > 0 &&
     (editorDraft.startDate > base || (editorDraft.endDate && editorDraft.endDate < base))
     ? "期初市值僅適用於規劃基準日已持有的投資，請調整日期或改填新投入。" : "");
+  if (editorDraft.product === "deposit") {
+    const amount = fields.querySelector('[data-draft-field="lumpSum"]');
+    amount.setCustomValidity(editorDraft.openingValue > 0 || editorDraft.lumpSum > 0 ? "" : "請填入既有本金或新存入本金。");
+  }
   if (endDate) endDate.setCustomValidity(editorDraft.startDate && editorDraft.endDate
-    && editorDraft.endDate < editorDraft.startDate ? "結束日需晚於或等於開始日" : "");
+    && editorDraft.endDate < editorDraft.startDate ? "結束日需晚於或等於開始日"
+    : editorDraft.product === "deposit" && editorDraft.endDate && editorDraft.endDate < base ? "定存到期日早於規劃基準日。" : "");
   if (endAge) endAge.setCustomValidity(Number(editorDraft.endAge) < Number(editorDraft.startAge)
     ? "保障結束年齡不可早於起保年齡" : "");
   return document.getElementById("editModalForm").checkValidity();
@@ -1555,9 +1628,7 @@ function showEntityEditor() {
   if (modal.hidden) editorReturnFocus = document.activeElement;
   modal.hidden = false;
   document.body.classList.add("modal-open");
-  requestAnimationFrame(() => {
-    modal.querySelector('#editModalFields input, #editModalFields select, #editModalFields button')?.focus();
-  });
+  modal.querySelector('#editModalFields input, #editModalFields select, #editModalFields button')?.focus();
 }
 
 function renderEditorFields() {
@@ -1576,7 +1647,7 @@ function openEntityEditor(type, index = null) {
   editorType = type;
   editorIndex = index;
   editorDraft = index === null ? newEditorDraft(type) : structuredClone(editorList(type)[index]);
-  document.getElementById("editModalTitle").textContent = editorTitle(type, index === null);
+  document.getElementById("editModalTitle").textContent = editorDraft.product === "deposit" ? "編輯定存" : editorTitle(type, index === null);
   document.querySelector('#editModalForm button[type="submit"]').innerHTML = `${iconMarkup("check")}儲存`;
   renderEditorFields();
   showEntityEditor();
@@ -1732,10 +1803,10 @@ function renderInvestments() {
   const container = document.getElementById("investmentRows");
   container.innerHTML = investments.length ? investments.map((item, index) => `
     <tr data-investment-index="${index}">
-      <td data-label="投資名稱"><strong>${escapeHtml(item.name)}</strong></td>
+      <td data-label="投資名稱"><strong>${escapeHtml(item.name)}</strong>${item.product === "deposit" ? "<small>定存・單利</small>" : ""}</td>
       <td data-label="期初／新投入">${formatMoney(item.openingValue || 0)} / ${formatMoney(item.lumpSum)}</td>
       <td data-label="定期投入">${formatMoney(item.recurringAmount)}${item.contributionSchedule?.length ? `｜分年 ${item.contributionSchedule.length} 段` : ""}</td>
-      <td data-label="投入週期">${item.cycle === "monthly" ? "每月" : item.cycle === "quarterly" ? "每季" : "每年"}</td>
+      <td data-label="投入週期">${item.product === "deposit" ? "到期結清" : item.cycle === "monthly" ? "每月" : item.cycle === "quarterly" ? "每季" : "每年"}</td>
       <td data-label="年報酬率">${item.returnRate}%</td>
       <td data-label="開始日期">${item.startDate || "-"}</td>
       <td data-label="結束日期">${item.endDate || "持續"}</td>
@@ -1789,7 +1860,7 @@ function renderResourceEntries(container, entries, kind, emptyLabel) {
   container.innerHTML = entries.map(({ item, index }) => `
     <section class="entity-summary" data-resource-kind="${kind}" data-resource-index="${index}">
       <strong>${escapeHtml(item.name)}</strong>
-      <span>${escapeHtml(item.type)}｜${item.startDate || "-"} 至 ${item.endDate || "持續"}</span>
+      <span>${escapeHtml(item.type)}｜${item.startDate || "-"} 至 ${item.endDate || "持續"}<br>${item.transfer === "yes" ? kind === "asset" ? "買入扣款" : "本金撥入" : "僅記餘額"}${item.sale === "yes" ? "・售出收回 " + formatMoney(item.saleAmount) : ""}</span>
       <span>${kind === "asset" ? `起始價值 ${formatMoney(item.value, true)}｜年增(減)率 ${item.annualGrowthRate}%（${growthModeLabel(item.growthMode)}）｜估算年稅 ${formatMoney(annualAssetTax(item), true)}` : `餘額 ${formatMoney(item.value, true)}｜月付 ${formatMoney(item.monthlyPayment)}`}</span>
       <div class="entity-summary-actions"><button type="button" class="detail-btn" data-action="edit-resource">更多編輯</button><button type="button" class="delete-btn" data-action="delete-resource">刪除</button></div>
     </section>`).join("");
@@ -1887,9 +1958,58 @@ function renderMission() {
   document.getElementById("trajectoryArea").setAttribute("d", `${line} L600,108 L0,108 Z`);
 }
 
+function ledgerFor(row) {
+  const positions = [
+    ["期末現金",row.liquidAssets], ["定存本息",row.depositAssets],
+    ["一般投資",row.marketInvestmentAssets], ["保單投資",row.policyInvestmentAssets],
+    ["不動產",row.realEstateValue], ["其他資產",row.heldAssetValue-row.realEstateValue],
+    ["未償負債",-row.debtValue]
+  ];
+  const flows = [
+    ["主副業與退休金",row.income], ["現金利息",row.cashInterest],
+    ["生活與持有費",-row.consumptionExpense], ["所得稅",-row.incomeTax],
+    ["保費",-row.premium], ["貸款還款",-row.debtRepayment],
+    ["投資與定存",-row.investmentContribution], ["投資贖回與到期",row.investmentLiquidation],
+    ["買入資產",-row.purchase], ["出售收款",row.proceeds], ["借款撥入",row.drawdown]
+  ];
+  const sum = entries => entries.reduce((total,[,value]) => total + value,0);
+  const reconciled = Math.abs(sum(positions)-row.assets)<0.01
+    && Math.abs(row.openingCash+sum(flows)-row.liquidAssets)<0.01;
+  return {positions, flows, reconciled};
+}
+
+function renderLedger(row) {
+  const {positions, flows, reconciled} = ledgerFor(row);
+  const renderBars = (id, entries) => {
+    const scale = Math.max(1,...entries.map(([,value]) => Math.abs(value)));
+    document.getElementById(id).innerHTML = entries.map(([label,value]) =>
+      `<div class="ledger-row" data-sign="${value < 0 ? "negative" : value > 0 ? "positive" : "zero"}">
+        <span>${label}</span><span class="ledger-track" aria-hidden="true"><i style="width:${100*Math.abs(value)/scale}%"></i></span>
+        <b>${formatMoney(value)}</b></div>`).join("");
+  };
+  renderBars("balanceBars",positions);
+  renderBars("flowBars",flows.filter(([,v],i)=>v!==0 || [0,2,3,4,5,6,7].includes(i)));
+  const selector = document.getElementById("ledgerAge");
+  if (selector.options.length !== projection.length) {
+    selector.replaceChildren(...projection.map(r=>new Option(r.age+" 歲",r.age)));
+  }
+  selector.value = row.age;
+  const retirement = readInputs().retirementAge;
+  document.getElementById("ledgerRetire").disabled = !retirement || retirement < projection[0].age;
+  document.getElementById("ledgerPeriod").textContent = `${row.date} 起一年 · ${row.financeStage} · 新臺幣元`;
+  const change = row.liquidAssets - row.openingCash;
+  document.getElementById("ledgerNet").textContent = formatMoney(row.assets);
+  document.getElementById("ledgerChange").textContent = (change >= 0.5 ? "+" : "") + formatMoney(change);
+  const note = document.getElementById("ledgerCheck");
+  note.dataset.state = reconciled ? "ok" : "error";
+  const unsupported = heldAssets.some(i=>i.taxCategory==="vehicle" && (i.vehicleCC<251 || i.vehicleCC>8000));
+  note.textContent = `期初現金 ${formatMoney(row.openingCash)} → 期末 ${formatMoney(row.liquidAssets)}。各圖依最大絕對值縮放，紅色負數為扣減項。${reconciled ? "" : "金額未平衡，請檢查輸入。"}${unsupported ? "車輛排氣量超出 251 至 8,000 cc，未估算該車公路養管費。" : ""}`;
+}
+
 function renderSelectedYear() {
   const age = Number(document.getElementById("selectedAge").value);
   const row = projection.find((item) => item.age === age) || projection[0];
+  renderLedger(row);
   document.getElementById("ageSnapshotTitle").textContent = `${row.age}歲`;
   document.getElementById("ageSnapshotPeriod").textContent = `${row.date} 起一年`;
   for (const [id, value] of Object.entries({
@@ -1911,7 +2031,8 @@ function renderSelectedYear() {
     ["生活與持有支出", -row.consumptionExpense],
     ["所得稅", -row.incomeTax], ["貸款還款（含到期清償）", -row.debtRepayment],
     ["年度保費", -row.premium], ["投資投入", -row.investmentContribution],
-    ["投資收回（含再平衡）", row.investmentLiquidation], ["期末現金", row.liquidAssets, true],
+    ["投資收回（含再平衡與定存）", row.investmentLiquidation],
+    ["買入資產", -row.purchase], ["出售收款", row.proceeds], ["貸款撥入", row.drawdown], ["期末現金", row.liquidAssets, true],
     ["還款後負債餘額", row.debtValue], ["淨資產", row.assets, true]
   ];
   if (row.premiumCashCharge > 0) items.push(["保費中由存款支應（已含於保費）", row.premiumCashCharge]);
@@ -1955,8 +2076,8 @@ function renderFinancialRatios() {
 function renderEquivalentAssets() {
   const selectedAge = Number(document.getElementById("selectedAge").value);
   const row = projection.find((item) => item.age === selectedAge) || projection[0];
-  document.getElementById("equivalentAssetsAge").textContent = `${row.age}歲約當現金總和`;
-  document.getElementById("equivalentAssetsTotal").textContent = formatMoney(row.equivalentAssets, true);
+  document.getElementById("equivalentAssetsAge").textContent = `${row.age} 歲期末淨資產`;
+  document.getElementById("equivalentAssetsTotal").textContent = formatMoney(row.assets, true);
 }
 
 function renderAgeTable() {
@@ -2507,7 +2628,9 @@ function annualCsv(rows) {
     mainIncome: "主業", sideIncome: "副業", pension: "稅後退休金", consumptionExpense: "生活與持有支出含資產稅",
     incomeTax: "所得稅", debtRepayment: "還款", premium: "保費", operatingSurplus: "投資前年結餘",
     investmentContribution: "投入", investmentLiquidation: "收回", liquidAssets: "期末現金",
-    investmentAssets: "投資餘額", heldAssetValue: "持有資產", debtValue: "負債", assets: "淨資產", totalGap: "一次金缺口"
+    investmentAssets: "投資餘額", heldAssetValue: "持有資產", debtValue: "負債", assets: "淨資產", totalGap: "一次金缺口",
+    purchase:"資產購入", proceeds:"出售淨收款", drawdown:"貸款撥款", depositContribution:"其中定存投入",
+    depositLiquidation:"其中定存收回", depositAssets:"其中定存本息", marketInvestmentAssets:"一般投資", policyInvestmentAssets:"保單投資"
   };
   return "\uFEFF" + [Object.values(fields).join(","), ...rows.map(row =>
     Object.keys(fields).map(key => key === "date" ? row.date : Number(row[key].toFixed(2))).join(",")
@@ -2546,7 +2669,7 @@ function exportAll() {
   const payload = {
     format: "insurance-planning-complete",
     version: 1,
-    calculationVersion: "2026.12",
+    calculationVersion: "2026.12.2",
     exportedAt: new Date().toISOString(),
     state: collectState(),
     projection
@@ -2616,6 +2739,9 @@ function scrollToPlanningSection(target, focusTarget) {
 }
 
 function bindEvents() {
+  document.getElementById("ledgerAge").addEventListener("change", e => selectProjectionAge(e.target.value));
+  document.getElementById("ledgerRetire").addEventListener("click", () => selectProjectionAge(readInputs().retirementAge));
+  document.getElementById("ledgerReset").addEventListener("click", () => selectProjectionAge(projection[0].age));
   document.getElementById("reviewAction").addEventListener("click", event => {
     const age = event.currentTarget.dataset.age;
     if (!age) {
@@ -2734,6 +2860,13 @@ function bindEvents() {
     }
   });
 
+  document.getElementById("addDeposit").addEventListener("click", () => {
+    openEntityEditor("investment");
+    Object.assign(editorDraft,{product:"deposit",name:"定期存款",returnRate:0,endDate:addYearsToIso(editorDraft.startDate,1)});
+    document.getElementById("editModalTitle").textContent = "新增定存";
+    renderEditorFields();
+    showEntityEditor();
+  });
   document.getElementById("addInvestment").addEventListener("click", () => {
     openEntityEditor("investment");
   });
@@ -3022,9 +3155,9 @@ function bindEvents() {
         if (estimate) {
           estimate.textContent = `依目前餘額、利率與年限試算：每月 ${formatMoney(calculateMonthlyLoanPayment(editorDraft.value, editorDraft.interestRate, editorDraft.loanYears))}`;
         }
-      } else if (editorType === "asset" && draftField === "taxCategory") {
+      } else if (editorType === "asset" && ["taxCategory","sale"].includes(draftField)) {
         renderEditorFields();
-      } else if (editorType === "asset" && ["vehicleCC", "houseTaxBase", "houseTaxRate"].includes(draftField)) {
+      } else if (editorType === "asset" && ["vehicleCC", "fuel", "houseTaxBase", "houseTaxRate"].includes(draftField)) {
         const estimate = document.querySelector(".loan-calculator span");
         if (estimate) {
           estimate.textContent = `${editorDraft.taxCategory === "vehicle" ? "估算牌照稅與公路養管費" : "估算房屋稅"}：每年 ${formatMoney(annualAssetTax(editorDraft))}`;

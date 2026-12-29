@@ -35,6 +35,86 @@ function approx(actual, expected, tolerance = 0.001) {
 const policy = { name: '保障', premium: 120000, startAge: 24, endAge: 100, category: 'death', coverage: 0 };
 const debt = { name: '信貸', value: 120000, interestRate: 0, monthlyPayment: 10000, startDate: '2026-01-01' };
 
+test('新購房屋與貸款：借款不是收入，還本不造成淨值損失', () => {
+  const home = {value:900000,assetClass:'realEstate',transfer:'yes',startDate:'2026-07-01'};
+  const loan = {...debt,value:600000,startDate:home.startDate,transfer:'yes'};
+  const [r,s] = model({heldAssets:[home],debtItems:[loan]}).rows();
+  approx(r.purchase,900000); approx(r.drawdown,600000); approx(r.income,0);
+  approx(r.debtRepayment,60000); approx(r.debtValue,540000); approx(r.realEstateValue,900000);
+  approx(r.liquidAssets,640000); approx(r.assets,1000000);
+  approx(s.drawdown,0); approx(s.purchase,0); approx(s.assets,1000000);
+});
+test('出售與提前結清同年：只計入淨售款一次，未償本金一併扣除', () => {
+  const endDate='2026-10-01';
+  const [r,s]=model({heldAssets:[{value:250000,sale:'yes',saleAmount:210000,endDate}],
+    debtItems:[{...debt,endDate,monthlyPayment:0}]}).rows();
+  approx(r.heldAssetValue,0); approx(r.proceeds,210000); approx(r.debtValue,0);
+  approx(r.assets,1090000); approx(s.proceeds,0); approx(s.assets,1090000);
+});
+test('跨週年估值與現金同一口徑，週年日交易歸下一列', () => {
+  const [a,b,c]=model({heldAssets:[{value:500000,transfer:'yes',startDate:'2027-01-01',
+    annualGrowthRate:10,sale:'yes',saleAmount:560000,endDate:'2028-01-01'}]}).rows();
+  approx(a.heldAssetValue,0); approx(a.purchase,0); approx(b.heldAssetValue,550000);
+  approx(b.assets,1050000); approx(c.assets,1060000); approx(c.heldAssetValue,0);
+});
+test('舊檔與基準日前交易不會重複扣價款或撥款', () => {
+  const r=model({heldAssets:[{value:120000},{value:50000,startDate:'2025-01-01',transfer:'yes'}],
+    debtItems:[{...debt,monthlyPayment:0}]}).rows()[0];
+  approx(r.purchase,0); approx(r.drawdown,0); approx(r.liquidAssets,1000000); approx(r.assets,1050000);
+});
+test('定存以實際日數單利計算、跨年度不複利且不參與再平衡', () => {
+  const [a,b,c]=model({investments:[{product:'deposit',lumpSum:100000,returnRate:3,endDate:'2028-01-01'},
+    {rebalanceSchedule:[{age:25,targetWeight:1}]}]}).rows();
+  approx(a.liquidAssets,900000); approx(a.depositAssets,103000);
+  approx(b.depositLiquidation,106000); approx(b.depositAssets,0); approx(b.liquidAssets,1006000);
+  approx(c.depositLiquidation,0); approx(c.assets,1006000);
+});
+test('既有定存只計規劃後利息，年中到期', () => {
+  const [r]=model({investments:[{product:'deposit',openingValue:36500,returnRate:10,
+    startDate:'2025-03-01',endDate:'2026-02-01'}]}).rows();
+  approx(r.depositContribution,0); approx(r.depositLiquidation,36810); approx(r.liquidAssets,1036810);
+});
+test('起日與到期日在週年日的同日借還不創造資金', () => {
+  const [r,s]=model({debtItems:[{...debt,transfer:'yes',startDate:'2027-01-01',endDate:'2027-01-01'}]}).rows();
+  approx(r.debtRepayment,0); approx(s.drawdown,120000); approx(s.debtRepayment,120000); approx(s.assets,1000000);
+});
+test('閏日週年回到 2 月 29 日，不漏掉 28 日的定期投入與貸款', () => {
+  const rows=model({inputs:{planStartDate:'2024-02-29'},investments:[{startDate:'2028-02-28',recurringAmount:1000}],
+    debtItems:[{...debt,startDate:'2028-01-29'}]}).rows();
+  approx(rows[3].investmentContribution,1000); approx(rows[3].debtRepayment,10000);
+});
+test('月租按月末周年日計，年中起訖為 3 期而非整年', () => {
+  const [r]=model({fixedExpenses:[{monthlyAmount:1000,startDate:'2026-07-31',endDate:'2026-09-30'}]}).rows();
+  approx(r.fixedExpense,3000);
+});
+test('115 年綜所稅各級距邊界與本人 70 歲免稅額', () => {
+  const m=model();
+  for(const [taxable,tax] of [[610000,30500],[1380000,122900],[2770000,400900],[5190000,1126900],[5290000,1166900]]) {
+    approx(m.run(`estimateIncomeTax(${taxable+464000},0,fixture.inputs)`),tax);
+  }
+  const [a,b]=model({inputs:{currentAge:69,annualIncome:720000}}).rows();
+  approx(a.incomeTax,12800); approx(b.incomeTax,10275);
+});
+test('自用小客車排氣量與燃料類型邊界', () => {
+  const m=model();
+  approx(m.run("annualAssetTax({taxCategory:'vehicle',vehicleCC:1800})"),11920);
+  approx(m.run("annualAssetTax({taxCategory:'vehicle',vehicleCC:1801,fuel:'diesel'})"),14938);
+  approx(m.run("annualAssetTax({taxCategory:'vehicle',vehicleCC:8000})"),166920);
+});
+test('混合 100 組交易逐年對帳：總覽、現金、淨值與投資分項一致', () => {
+  const m=model();
+  for(let i=1;i<=100;i++){
+    const rows=m.run(`(() => {
+      heldAssets=normalizeResources([{value:${i*11000},transfer:'yes',sale:'yes',saleAmount:${i*9000},endDate:'2029-09-01'}],'asset');
+      debtItems=normalizeResources([{value:${i*8500},transfer:'yes',monthlyPayment:${i*155},interestRate:${i%9},endDate:'2030-02-01'}],'debt');
+      investments=normalizeInvestments([{product:'deposit',lumpSum:${i*200},returnRate:3,endDate:'2027-12-15'},{recurringAmount:500,returnRate:${i%11-5}}]);
+      return projectPlan().map(r=>[ledgerFor(r).reconciled,r.assets,r.investmentAssets]);
+    })()`);
+    assert.equal(rows.length,77);
+    assert.ok(rows.every(([ok,net,invested])=>ok && Number.isFinite(net) && invested>=0));
+  }
+});
+
 test('退休當年停主副業、稅後退休金不再課稅，未啟用則不計', () => {
   const inputs = { annualIncome: 900000, sideIncome: 100000, monthlyPension: 60000 };
   const rows = model({inputs: {...inputs, retirementAge:25}}).rows();
