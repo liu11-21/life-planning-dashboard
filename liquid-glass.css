@@ -235,6 +235,15 @@ button:focus-visible, .file-menu-trigger:focus-visible { outline: 2px solid #bdd
 .status-pill { border-color: #b2c8e447; }
 
 .app-shell { padding-top: 16px; }
+.app-shell .workflow-nav { padding: 6px; border-radius: 16px; border: 1px solid #304056; background: #101a29; }
+.workflow-nav .workflow-tabs { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 2px; padding: 4px; background: none; border: 0; box-shadow: none; border-radius: 12px; }
+.workflow-nav .workflow-tabs .workflow-tab { width: 100%; min-width: 0; border: 0; padding-inline: 0; border-radius: 11px; }
+.workflow-nav .workflow-active-track { border-radius: 11px; top: 4px; }
+.workflow-nav .view-help { margin: 4px 9px 6px; line-height: 1.5; }
+@media (max-width: 760px) {
+  .workflow-nav .workflow-tabs .workflow-tab { flex-direction: column; gap: 4px; font-size: clamp(10px, 3vw, 13px); }
+  .workflow-nav .view-help { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .app-shell .topbar { padding: 14px 20px; margin-bottom: 12px; gap: 12px; }
 .topbar h1 { font-size: clamp(21px, 2vw, 28px); }
 .app-shell .mission-panel { padding: 22px 26px; gap: 18px; }
